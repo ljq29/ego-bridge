@@ -2,10 +2,10 @@
 
 ## Intent
 
-ego lite runs on one Mac, and its `ego-browser` CLI reaches the app over Mach
-IPC (`bootstrap_look_up`), which cannot leave that machine. Agents on other
-machines, often on other networks, should be able to use that browser with as
-little difference as possible, so they need no extra instructions.
+ego lite runs on one Mac or Windows PC, and its `ego-browser` CLI reaches the app
+over local IPC, which cannot leave that machine. Agents on other machines, often
+on other networks, should be able to use that browser with as little difference
+as possible, so they need no extra instructions.
 
 ## Goals
 
@@ -27,8 +27,8 @@ little difference as possible, so they need no extra instructions.
 One Rust binary, `ego-bridge`:
 
 - `serve`: axum + rmcp Streamable HTTP server at `/mcp`, bearer auth layer,
-  `/healthz`. Runs as a LaunchAgent in the Aqua session (Mach IPC to ego lite
-  only works from the logged-in GUI session).
+  `/healthz`. Runs as a LaunchAgent in the Aqua session on macOS, or in the
+  foreground in a normal, non-elevated interactive terminal on Windows.
 - client: invoked as `ego-browser` (argv[0]) or `ego-bridge client`. Parses the
   ego-browser command line, calls the matching MCP tool, writes returned files,
   replays stdout/stderr and the exit code.
@@ -76,8 +76,9 @@ Per run, the host creates `runs/<id>/fs/` (the mirror) and maps caller path
   so queued requests cost no disk.
 - `ego-browser` runs as the leader of its own process group. When the run ends
   (exit, time limit, or cancellation) the whole group is killed with
-  `killpg`, so background processes cannot outlive it or hold its pipes. Output
-  is then read for at most two more seconds, for processes that left the group.
+  `killpg` on Unix and `taskkill /T /F` on Windows, so child processes cannot
+  outlive it or hold its pipes. Output is then read for at most two more seconds,
+  for processes that left the group.
 - The MCP endpoint is stateless (no sessions): rmcp cancels a request when its
   client disconnects only in that mode, and the run is cancelled with it
   (exit code 130).

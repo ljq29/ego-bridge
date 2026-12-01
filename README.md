@@ -4,17 +4,17 @@ Use one machine's ego lite browser (Citro Labs) from agents on other machines.
 
 ego-bridge is an independent project, not affiliated with or endorsed by Citro Labs.
 
-ego lite runs on one Mac. Its `ego-browser` command talks to the app over macOS
-Mach IPC, which only works on that machine. `ego-bridge` puts an authenticated
+ego lite runs on one Mac or Windows PC. Its `ego-browser` command talks to the app over
+local IPC, which only works on that machine. `ego-bridge` puts an authenticated
 MCP server (Streamable HTTP) in front of it, and ships a drop-in `ego-browser`
 client for the other machines. Agents there keep typing the same commands and
 writing the same scripts, file paths included.
 
 ```
- other machine (any network)                          host Mac (ego lite)
+ other machine (any network)                       host Mac/Windows (ego lite)
 ┌───────────────────────────┐                    ┌────────────────────────────────┐
-│ agent                     │   HTTPS + token    │ ego-bridge serve (LaunchAgent) │
-│  └ ego-browser  (client) ─┼──── MCP /mcp ─────▶│  └ ego-browser ── Mach IPC ──▶ │ ego lite
+│ agent                     │   HTTPS + token    │ ego-bridge serve               │
+│  └ ego-browser  (client) ─┼──── MCP /mcp ─────▶│  └ ego-browser ── local IPC ──▶ │ ego lite
 │  └ or any MCP client      │                    │     (per-run file mirror)      │
 └───────────────────────────┘                    └────────────────────────────────┘
 ```
@@ -31,6 +31,8 @@ writing the same scripts, file paths included.
 
 What is different:
 
+- Windows is supported as a host; clients currently use POSIX paths. Windows
+  client paths are not supported yet.
 - `ego-browser import …` and `ego-browser upgrade` are refused. They change the
   host's browser, so run them on the host.
 - The interactive REPL and `nodejs --sdk-path` are not available.
@@ -74,6 +76,34 @@ cargo install ego-bridge --locked
 ```
 
 The same `ego-bridge` binary is the server and the client.
+
+## Host setup (Windows with ego lite)
+
+Windows support currently uses a foreground server. Build with Rust 1.89 or newer,
+then start it from a **normal, non-elevated Windows terminal** in the interactive
+user session. ego lite rejects an elevated `ego-browser`, including one launched
+by an elevated OpenSSH session.
+
+```powershell
+cargo install --path . --locked
+ego-bridge token add wsl
+ego-bridge serve
+```
+
+The default CLI lookup checks `ego-browser.exe` on PATH and then
+`%USERPROFILE%\.local\share\ego\active_version_dir\ego-browser.exe`. You can also
+pass `--ego-browser <path>` explicitly. `service install` remains macOS-only;
+do not start the Windows server from an elevated terminal or service.
+
+The server listens on `127.0.0.1:8787`. For a WSL client, forward that loopback
+port over SSH instead of exposing it to the LAN:
+
+```sh
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 <windows-user>@<windows-host>
+```
+
+Then use `http://127.0.0.1:8787/mcp` on WSL. This SSH session only forwards TCP;
+it does not launch `ego-browser`, so the elevated-token restriction does not apply.
 
 ## Host setup (the Mac with ego lite)
 

@@ -15,6 +15,12 @@ pub fn home_dir() -> io::Result<PathBuf> {
     if let Some(home) = std::env::var_os(HOME_ENV).filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(home));
     }
+    #[cfg(windows)]
+    let user_home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "USERPROFILE is not set"))?;
+    #[cfg(not(windows))]
     let user_home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;

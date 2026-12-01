@@ -59,8 +59,7 @@ struct ServeArgs {
     /// `tailscale serve`, Tailscale Funnel or a Cloudflare Tunnel.
     #[arg(long, env = "EGO_BRIDGE_LISTEN", default_value = "127.0.0.1:8787")]
     listen: SocketAddr,
-    /// The host's ego-browser. Default: `ego-browser` on PATH, then
-    /// ~/.local/bin/ego-browser.
+    /// The host's ego-browser. Default: PATH, then the ego lite per-user CLI.
     #[arg(long, env = "EGO_BROWSER_BIN")]
     ego_browser: Option<PathBuf>,
     /// Extra Host header to accept, such as `mac.example.ts.net`. Repeatable.
@@ -108,6 +107,26 @@ enum ServiceCommand {
     Uninstall,
 }
 
+#[cfg(windows)]
+const EGO_BROWSER_BIN: &str = "ego-browser.exe";
+#[cfg(not(windows))]
+const EGO_BROWSER_BIN: &str = "ego-browser";
+
+#[cfg(windows)]
+fn default_ego_browser_local() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| {
+        PathBuf::from(home)
+            .join(".local/share/ego/active_version_dir")
+            .join(EGO_BROWSER_BIN)
+    })
+}
+
+#[cfg(not(windows))]
+fn default_ego_browser_local() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/bin").join(EGO_BROWSER_BIN))
+}
+
 fn find_ego_browser() -> anyhow::Result<PathBuf> {
     let me = std::env::current_exe()
         .ok()
@@ -116,11 +135,9 @@ fn find_ego_browser() -> anyhow::Result<PathBuf> {
         .map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .map(|dir| dir.join("ego-browser"));
-    let local =
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin/ego-browser"));
+        .map(|dir| dir.join(EGO_BROWSER_BIN));
     on_path
-        .chain(local)
+        .chain(default_ego_browser_local())
         .filter(|candidate| candidate.is_file())
         // Never pick this binary when it is linked as `ego-browser`.
         .find(|candidate| candidate.canonicalize().ok() != me)
@@ -261,9 +278,10 @@ fn invoked_as_ego_browser() -> bool {
     std::env::args_os()
         .next()
         .and_then(|arg0| {
-            Path::new(&arg0)
-                .file_name()
-                .map(|name| name == "ego-browser")
+            Path::new(&arg0).file_name().map(|name| {
+                let name = name.to_string_lossy().to_ascii_lowercase();
+                name == "ego-browser" || name == "ego-browser.exe"
+            })
         })
         .unwrap_or(false)
 }

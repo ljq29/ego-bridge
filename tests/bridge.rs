@@ -213,6 +213,7 @@ const fs = await import("node:fs/promises");
 real.renameSync("{input}", "{hidden}");
 try {{
   const text = await fs.readFile("{input}", "utf8");
+  const viaUrl = await fs.readFile(new URL("file://{input}"), "utf8");
   await fs.mkdir("{out_dir}/nested", {{ recursive: true }});
   await fs.writeFile("{output}", text.toUpperCase());
   const realpath = await fs.realpath("{output}");
@@ -220,6 +221,7 @@ try {{
   try {{ await fs.readFile("{out_dir}/missing.txt"); }} catch (err) {{ missing = err.path; }}
   console.log(JSON.stringify({{
     text,
+    viaUrl,
     realpath,
     missing,
     directOnHost: real.existsSync("{output}"),
@@ -237,6 +239,7 @@ try {{
     assert_eq!(run.code, Some(0), "stderr: {}", run.stderr);
     let report: serde_json::Value = serde_json::from_str(run.stdout.trim())?;
     assert_eq!(report["text"], "hello from the client");
+    assert_eq!(report["viaUrl"], "hello from the client");
     assert_eq!(report["realpath"], output.to_string_lossy().as_ref());
     assert_eq!(
         report["missing"],

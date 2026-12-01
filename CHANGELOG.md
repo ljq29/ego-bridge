@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add initial Windows host support for foreground `serve`, including per-user
+  CLI discovery, Windows file URLs and path mirroring, `.exe` client detection,
+  and process-tree cleanup. The server must run in a non-elevated interactive
+  Windows terminal; `service install` remains macOS-only.
+
 ## v0.2.0
 
 - Scripts with static `import`/`export` now get mapped file paths too:
