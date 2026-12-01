@@ -30,6 +30,7 @@ struct Bridge {
     url: String,
     token: String,
     cancel: CancellationToken,
+    home: PathBuf,
     _dir: tempfile::TempDir,
 }
 
@@ -59,6 +60,7 @@ async fn start_bridge_with_query_token(
     let home = dir.path().join("host");
     let ego_browser = write_fake_ego_browser(dir.path())?;
     let token = TokenStore::new(home.join("tokens.json")).add("test-client")?;
+    let bridge_home = home.clone();
     let options = ServeOptions {
         listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         home,
@@ -86,6 +88,7 @@ async fn start_bridge_with_query_token(
         url: format!("http://{addr}/mcp"),
         token,
         cancel,
+        home: bridge_home,
         _dir: dir,
     })
 }
@@ -245,6 +248,42 @@ async fn setup_page_shows_url_json_and_only_opt_in_query_tokens() -> TestResult 
     assert!(body.contains("Query-token URL (opt-in)"));
     assert!(body.contains(&open.token));
     assert!(body.contains("?token="));
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_settings_require_auth_and_persist() -> TestResult {
+    let bridge = start_bridge(Duration::from_secs(30)).await?;
+    let url = bridge.url.replace("/mcp", "/setup/settings");
+    let http = reqwest::Client::new();
+
+    let response = http
+        .post(&url)
+        .json(&serde_json::json!({ "listen": "0.0.0.0:9876" }))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 401);
+
+    let response = http
+        .post(&url)
+        .header("authorization", format!("Bearer {}", bridge.token))
+        .json(&serde_json::json!({ "listen": "0.0.0.0:9876" }))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 200);
+    let saved = ego_bridge::config::load_settings(&bridge.home)?;
+    assert_eq!(saved.listen.to_string(), "0.0.0.0:9876");
+    let setup = bridge.url.replace("/mcp", "/setup");
+    let body = http.get(&setup).send().await?.text().await?;
+    assert!(body.contains("0.0.0.0:9876"));
+
+    let response = http
+        .post(&url)
+        .header("authorization", format!("Bearer {}", bridge.token))
+        .json(&serde_json::json!({ "listen": "127.0.0.1:0" }))
+        .send()
+        .await?;
+    assert_eq!(response.status(), 400);
     Ok(())
 }
 

@@ -81,6 +81,11 @@ token on a server started with `--allow-query-token`, the page includes that
 token in the generated snippets. The response sets `Cache-Control: no-store`,
 `Referrer-Policy: no-referrer`, and a restrictive CSP.
 
+An authenticated setup page can also submit `POST /setup/settings` to persist
+the next listen address in `settings.json`. The default is `0.0.0.0:8787`; a CLI
+`--listen` value overrides the file. Rebinding is deliberately not live: the
+operator restarts the process after saving.
+
 Query credentials are opt-in. Authentication prefers the Authorization header;
 a present but invalid header does not fall back to the query string. Duplicate
 `token` parameters fail closed. The server warns at startup when query tokens

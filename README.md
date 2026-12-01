@@ -97,19 +97,29 @@ do not start the Windows server from an elevated terminal or service.
 
 With either host, open `/setup` in a browser to see the MCP URL and ready-to-copy
 JSON for a client. The page never invents a token: it uses `<TOKEN>` unless the
-request itself is authenticated. On a server started with
-`--allow-query-token`, open `/setup?token=...` to fill the token and show the
-query-string variant automatically.
+request itself is authenticated. Authenticated operators can also edit the
+persisted listen address there; it takes effect on the next restart. On a server
+started with `--allow-query-token`, open `/setup?token=...` to fill the token and
+show the query-string variant automatically.
 
-The Windows server listens on `127.0.0.1:8787` by default. For a WSL client,
-forward that loopback port over SSH instead of exposing it to the LAN:
+The default listen address is **`0.0.0.0:8787`**, stored in
+`settings.json` under the bridge home. That listens on every interface, so use a
+host firewall or a private network, and do not expose the port directly to the
+public internet. A `--listen` CLI value overrides the saved setting. For a
+loopback-only server:
+
+```sh
+ego-bridge serve --listen 127.0.0.1:8787
+```
+
+A WSL client can then connect through a loopback tunnel:
 
 ```sh
 ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 <windows-user>@<windows-host>
 ```
 
-Then use `http://127.0.0.1:8787/mcp` on WSL. This SSH session only forwards TCP;
-it does not launch `ego-browser`, so the elevated-token restriction does not apply.
+This SSH session only forwards TCP; it does not launch `ego-browser`, so the
+elevated-token restriction does not apply.
 
 ## Host setup (the Mac with ego lite)
 
@@ -119,10 +129,12 @@ ego-bridge token add pod-a
 
 # 2. Run the server as a LaunchAgent (starts at login, restarts if it dies).
 #    It must run inside your GUI session to reach ego lite, which the agent does.
-ego-bridge service install --allowed-host mac.your-tailnet.ts.net
+ego-bridge service install --listen 127.0.0.1:8787 \
+  --allowed-host mac.your-tailnet.ts.net
 ```
 
-`serve` listens on `127.0.0.1:8787` only. Expose it in one of these ways:
+The example binds loopback explicitly because the global default is
+`0.0.0.0:8787`. Expose the loopback listener in one of these ways:
 
 | Clients can join your tailnet? | Expose with | MCP URL |
 |---|---|---|
@@ -169,6 +181,12 @@ optional `files` (`[{ path, content_base64 }]`) and `dirs`. Returned files are i
 model can look at screenshots directly.
 
 ## Security model
+
+The default listen address is `0.0.0.0:8787`, so every network interface can
+reach the endpoint unless the host firewall or network topology blocks it. The
+bearer token is mandatory, but a token is still a browser-automation credential.
+For internet-facing or shared networks, bind loopback and use SSH or a private
+overlay network, or allow only the required source subnets in the firewall.
 
 ### Query-string tokens (opt-in)
 
@@ -234,7 +252,7 @@ curl -s http://127.0.0.1:8787/healthz                              # liveness, n
 
 | Flag | Default | |
 |---|---|---|
-| `--listen` | `127.0.0.1:8787` | also `EGO_BRIDGE_LISTEN` |
+| `--listen` | `0.0.0.0:8787` | overrides `settings.json`; also `EGO_BRIDGE_LISTEN` |
 | `--ego-browser` | `ego-browser` on PATH, then `~/.local/bin/ego-browser` | also `EGO_BROWSER_BIN` |
 | `--allowed-host` | none | repeatable; also `EGO_BRIDGE_ALLOWED_HOSTS` |
 | `--allow-query-token` | `false` | accept `?token=…` when no Authorization header; also `EGO_BRIDGE_ALLOW_QUERY_TOKEN` |

@@ -10,7 +10,8 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
+use axum::Json;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -66,6 +67,7 @@ pub struct ClientIdentity(pub String);
 struct AuthState {
     tokens: TokenStore,
     allow_query_token: bool,
+    home: PathBuf,
 }
 
 #[derive(Debug)]
@@ -502,6 +504,23 @@ fn presented_token(headers: &HeaderMap, uri: &Uri, allow_query_token: bool) -> O
     None
 }
 
+async fn token_is_valid(auth: &AuthState, token: &str) -> bool {
+    let tokens = auth.tokens.clone();
+    let token = token.to_owned();
+    match tokio::task::spawn_blocking(move || tokens.authenticate(&token)).await {
+        Ok(Ok(Some(_))) => true,
+        Ok(Ok(None)) => false,
+        Ok(Err(err)) => {
+            tracing::error!(%err, "read token store");
+            false
+        }
+        Err(err) => {
+            tracing::error!(%err, "token lookup task");
+            false
+        }
+    }
+}
+
 fn html_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -571,6 +590,7 @@ const SETUP_TEMPLATE: &str = r#"<!doctype html>
     .row { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
     pre { overflow-x: auto; padding: .75rem; border-radius: 8px; background: #8881; }
     button { cursor: pointer; border: 1px solid #8888; border-radius: 6px; padding: .35rem .65rem; background: transparent; color: inherit; }
+    input { min-width: 14rem; padding: .35rem .5rem; border: 1px solid #8888; border-radius: 6px; background: transparent; color: inherit; }
     .warn { border-color: #d97706; }
     .muted { opacity: .75; }
   </style>
@@ -585,6 +605,18 @@ const SETUP_TEMPLATE: &str = r#"<!doctype html>
     <p class="muted">__TOKEN_STATUS__</p>
   </section>
 
+  <section class="card">
+    <h2>Host settings</h2>
+    <p>Listen address for the next server start. A CLI <code>--listen</code> value still overrides this file.</p>
+    <div class="row">
+      <label for="listen">Listen</label>
+      <input id="listen" value="__CONFIGURED_LISTEN__" spellcheck="false">
+      <button id="save-listen" type="button">Save</button>
+      <span id="settings-status" class="muted"></span>
+    </div>
+    <p class="muted">Restart the bridge after saving. Binding 0.0.0.0 exposes every interface; use a firewall, private network, or tunnel.</p>
+  </section>
+
   __QUERY_SECTION__
 
   <section class="card">
@@ -595,6 +627,7 @@ const SETUP_TEMPLATE: &str = r#"<!doctype html>
   </section>
 
   <script>
+    const authToken = __TOKEN_LITERAL__;
     async function copyText(text) {
       if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
       const area = document.createElement('textarea');
@@ -614,25 +647,84 @@ const SETUP_TEMPLATE: &str = r#"<!doctype html>
         setTimeout(() => { button.textContent = old; }, 1200);
       });
     }
+
+    const saveListen = document.getElementById('save-listen');
+    const listenInput = document.getElementById('listen');
+    const settingsStatus = document.getElementById('settings-status');
+    if (!authToken) {
+      saveListen.disabled = true;
+      settingsStatus.textContent = 'Authenticate this page to edit settings.';
+    }
+    saveListen.addEventListener('click', async () => {
+      settingsStatus.textContent = 'Saving…';
+      try {
+        const response = await fetch('/setup/settings', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'authorization': `Bearer ${authToken}`,
+          },
+          body: JSON.stringify({ listen: listenInput.value.trim() }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        settingsStatus.textContent = `Saved ${result.listen}; restart the bridge to apply.`;
+      } catch (error) {
+        settingsStatus.textContent = `Save failed: ${error.message}`;
+      }
+    });
   </script>
 </body>
 </html>
 "#;
 
+async fn save_settings(
+    State(auth): State<AuthState>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(settings): Json<config::HostSettings>,
+) -> Response {
+    let Some(token) = presented_token(&headers, &uri, auth.allow_query_token) else {
+        return unauthorized();
+    };
+    if !token_is_valid(&auth, &token).await {
+        return unauthorized();
+    }
+    if settings.listen.port() == 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "listen port must not be 0" })),
+        )
+            .into_response();
+    }
+    if let Err(err) = config::save_settings(&auth.home, &settings) {
+        tracing::error!(%err, "save host settings");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "failed to save settings" })),
+        )
+            .into_response();
+    }
+    Json(serde_json::json!({
+        "saved": true,
+        "listen": settings.listen,
+        "restart_required": true
+    }))
+    .into_response()
+}
+
 async fn setup_page(State(auth): State<AuthState>, request: Request) -> Response {
     let mut authenticated_token = None;
-    if let Some(token) = presented_token(request.headers(), request.uri(), auth.allow_query_token) {
-        let tokens = auth.tokens.clone();
-        let lookup_token = token.clone();
-        match tokio::task::spawn_blocking(move || tokens.authenticate(&lookup_token)).await {
-            Ok(Ok(Some(_))) => authenticated_token = Some(token),
-            Ok(Ok(None)) => {}
-            Ok(Err(err)) => tracing::error!(%err, "read token store for setup page"),
-            Err(err) => tracing::error!(%err, "token lookup task for setup page"),
-        }
+    if let Some(token) = presented_token(request.headers(), request.uri(), auth.allow_query_token)
+        && token_is_valid(&auth, &token).await
+    {
+        authenticated_token = Some(token);
     }
 
     let endpoint = format!("{}/mcp", request_origin(request.headers()));
+    let configured_listen = config::load_settings(&auth.home)
+        .unwrap_or_default()
+        .listen;
     let actual_token = authenticated_token.as_deref();
     let (header_json, query_json) = setup_json(&endpoint, actual_token, auth.allow_query_token);
     let token_status = if actual_token.is_some() {
@@ -660,9 +752,14 @@ async fn setup_page(State(auth): State<AuthState>, request: Request) -> Response
         )
     });
 
+    let token_literal = serde_json::to_string(actual_token.unwrap_or(""))
+        .unwrap_or_else(|_| "\"\"".to_owned())
+        .replace('<', "\\u003c");
     let html = SETUP_TEMPLATE
         .replace("__ENDPOINT__", &html_escape(&endpoint))
         .replace("__TOKEN_STATUS__", &html_escape(token_status))
+        .replace("__CONFIGURED_LISTEN__", &html_escape(&configured_listen.to_string()))
+        .replace("__TOKEN_LITERAL__", &token_literal)
         .replace("__QUERY_SECTION__", &query_section)
         .replace("__HEADER_JSON__", &html_escape(&header_json));
     let mut response = Html(html).into_response();
@@ -740,12 +837,14 @@ pub fn app(options: &ServeOptions, cancel: CancellationToken) -> std::io::Result
     let auth = AuthState {
         tokens: TokenStore::new(config::tokens_path(&options.home)),
         allow_query_token: options.allow_query_token,
+        home: options.home.clone(),
     };
     let protected = axum::Router::new()
         .nest_service("/mcp", mcp)
         .layer(middleware::from_fn_with_state(auth.clone(), require_token));
     let setup = axum::Router::new()
         .route("/setup", get(setup_page))
+        .route("/setup/settings", post(save_settings))
         .with_state(auth);
     Ok(axum::Router::new()
         .route("/healthz", get(|| async { "ok\n" }))
