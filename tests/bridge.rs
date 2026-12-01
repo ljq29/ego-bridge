@@ -48,6 +48,13 @@ fn write_fake_ego_browser(dir: &Path) -> std::io::Result<PathBuf> {
 }
 
 async fn start_bridge(default_timeout: Duration) -> Result<Bridge, Box<dyn std::error::Error>> {
+    start_bridge_with_query_token(default_timeout, false).await
+}
+
+async fn start_bridge_with_query_token(
+    default_timeout: Duration,
+    allow_query_token: bool,
+) -> Result<Bridge, Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("host");
     let ego_browser = write_fake_ego_browser(dir.path())?;
@@ -57,6 +64,7 @@ async fn start_bridge(default_timeout: Duration) -> Result<Bridge, Box<dyn std::
         home,
         ego_browser,
         allowed_hosts: Vec::new(),
+        allow_query_token,
         max_concurrent_runs: 2,
         default_timeout,
         max_timeout: default_timeout,
@@ -150,6 +158,93 @@ async fn mcp_endpoint_requires_a_valid_token() -> TestResult {
     let run = client(&bridge, "egb_wrong", &["--version"], None).await?;
     assert_eq!(run.code, Some(1));
     assert!(run.stderr.contains("rejected the token"), "{}", run.stderr);
+    Ok(())
+}
+
+#[tokio::test]
+async fn query_tokens_are_opt_in_and_fail_closed() -> TestResult {
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
+    let http = reqwest::Client::new();
+
+    let closed = start_bridge(Duration::from_secs(30)).await?;
+    let closed_url = format!("{}?token={}", closed.url, closed.token);
+    let response = http
+        .post(&closed_url)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(init)
+        .send()
+        .await?;
+    assert_eq!(response.status(), 401, "query token must be off by default");
+
+    let open = start_bridge_with_query_token(Duration::from_secs(30), true).await?;
+    let open_url = format!("{}?token={}", open.url, open.token);
+    let response = http
+        .post(&open_url)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(init)
+        .send()
+        .await?;
+    assert_eq!(response.status(), 200);
+
+    let duplicate = format!("{}?token={}&token={}", open.url, open.token, open.token);
+    let response = http
+        .post(&duplicate)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(init)
+        .send()
+        .await?;
+    assert_eq!(response.status(), 401, "ambiguous query tokens must fail");
+
+    let response = http
+        .post(&open_url)
+        .header("authorization", "Bearer invalid")
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(init)
+        .send()
+        .await?;
+    assert_eq!(
+        response.status(),
+        401,
+        "an invalid header must not fall back to a valid query token"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_page_shows_url_json_and_only_opt_in_query_tokens() -> TestResult {
+    let http = reqwest::Client::new();
+
+    let closed = start_bridge(Duration::from_secs(30)).await?;
+    let setup_url = closed.url.replace("/mcp", "/setup");
+    let response = http.get(&setup_url).send().await?;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let body = response.text().await?;
+    assert!(body.contains("/mcp"));
+    assert!(body.contains("Authorization"));
+    assert!(body.contains("&lt;TOKEN&gt;"));
+    assert!(!body.contains("Query-token URL"));
+
+    let open = start_bridge_with_query_token(Duration::from_secs(30), true).await?;
+    let setup_url = format!(
+        "{}?token={}",
+        open.url.replace("/mcp", "/setup"),
+        open.token
+    );
+    let body = http.get(&setup_url).send().await?.text().await?;
+    assert!(body.contains("Query-token URL (opt-in)"));
+    assert!(body.contains(&open.token));
+    assert!(body.contains("?token="));
     Ok(())
 }
 

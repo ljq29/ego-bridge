@@ -6,6 +6,12 @@
   CLI discovery, Windows file URLs and path mirroring, `.exe` client detection,
   and process-tree cleanup. The server must run in a non-elevated interactive
   Windows terminal; `service install` remains macOS-only.
+- Add a `/setup` page that shows the MCP endpoint and copyable JSON for Kimi or
+  generic MCP clients. It fills the token only when the setup request itself is
+  authenticated.
+- Add opt-in `--allow-query-token` support for clients that cannot set an
+  Authorization header. Query tokens stay disabled by default because URLs leak
+  into logs and history.
 
 ## v0.2.0
 

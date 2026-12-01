@@ -95,8 +95,14 @@ The default CLI lookup checks `ego-browser.exe` on PATH and then
 pass `--ego-browser <path>` explicitly. `service install` remains macOS-only;
 do not start the Windows server from an elevated terminal or service.
 
-The server listens on `127.0.0.1:8787`. For a WSL client, forward that loopback
-port over SSH instead of exposing it to the LAN:
+With either host, open `/setup` in a browser to see the MCP URL and ready-to-copy
+JSON for a client. The page never invents a token: it uses `<TOKEN>` unless the
+request itself is authenticated. On a server started with
+`--allow-query-token`, open `/setup?token=...` to fill the token and show the
+query-string variant automatically.
+
+The Windows server listens on `127.0.0.1:8787` by default. For a WSL client,
+forward that loopback port over SSH instead of exposing it to the LAN:
 
 ```sh
 ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 <windows-user>@<windows-host>
@@ -164,6 +170,19 @@ model can look at screenshots directly.
 
 ## Security model
 
+### Query-string tokens (opt-in)
+
+Bearer tokens are read from `Authorization: Bearer …` by default. Starting the
+server with `--allow-query-token` additionally accepts a single, unambiguous
+`?token=…` query parameter when the Authorization header is absent. A malformed
+or invalid Authorization header never falls back to the query value, and
+duplicate `token` parameters are rejected.
+
+Query tokens are **off by default** because URLs are routinely recorded by
+proxies, gateways, shell history, browser history, error pages, and monitoring.
+Use them only for a trusted local network or tunnel where a client cannot set a
+header, and rotate the token if that URL may have been retained.
+
 **A token is a shell on the host.** `nodejs` runs arbitrary Node.js code as
 your user on the host, inside your logged-in browser, with every session it
 holds. The path mirror is a compatibility feature, not a sandbox. Treat tokens
@@ -218,6 +237,7 @@ curl -s http://127.0.0.1:8787/healthz                              # liveness, n
 | `--listen` | `127.0.0.1:8787` | also `EGO_BRIDGE_LISTEN` |
 | `--ego-browser` | `ego-browser` on PATH, then `~/.local/bin/ego-browser` | also `EGO_BROWSER_BIN` |
 | `--allowed-host` | none | repeatable; also `EGO_BRIDGE_ALLOWED_HOSTS` |
+| `--allow-query-token` | `false` | accept `?token=…` when no Authorization header; also `EGO_BRIDGE_ALLOW_QUERY_TOKEN` |
 | `--max-concurrent-runs` | 4 | |
 | `--default-timeout` | 10m | runs that exceed it exit with 124 |
 | `--max-timeout` | 60m | cap for the `timeout_ms` a caller asks for |

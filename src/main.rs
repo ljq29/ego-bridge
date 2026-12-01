@@ -69,6 +69,10 @@ struct ServeArgs {
         value_delimiter = ','
     )]
     allowed_hosts: Vec<String>,
+    /// Accept `?token=...` as a fallback when no Authorization header is present.
+    /// Opt-in because query strings are commonly written to logs and history.
+    #[arg(long, env = "EGO_BRIDGE_ALLOW_QUERY_TOKEN", default_value_t = false)]
+    allow_query_token: bool,
     /// Scripts that may run at the same time.
     #[arg(long, default_value_t = 4)]
     max_concurrent_runs: usize,
@@ -158,6 +162,7 @@ fn serve_options(args: &ServeArgs, home: PathBuf) -> anyhow::Result<ServeOptions
         home,
         ego_browser,
         allowed_hosts: args.allowed_hosts.clone(),
+        allow_query_token: args.allow_query_token,
         max_concurrent_runs: args.max_concurrent_runs,
         default_timeout: args.default_timeout,
         max_timeout: args.max_timeout,
@@ -192,6 +197,9 @@ fn service_args(args: &ServeArgs, ego_browser: &Path) -> Vec<String> {
     for host in &args.allowed_hosts {
         out.push("--allowed-host".to_owned());
         out.push(host.clone());
+    }
+    if args.allow_query_token {
+        out.push("--allow-query-token".to_owned());
     }
     out
 }

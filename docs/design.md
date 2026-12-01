@@ -70,6 +70,22 @@ Per run, the host creates `runs/<id>/fs/` (the mirror) and maps caller path
 4. Host: return every new or changed file (by SHA-256 against what was
    uploaded), within the output cap, then delete the run folder.
 
+## Setup page and query credentials
+
+`GET /setup` is an unauthenticated HTML page because it reveals no credential by
+itself. It shows the request-derived MCP endpoint and a complete `mcpServers`
+JSON object with `<TOKEN>` as the placeholder.
+
+When the setup request carries a valid Authorization header, or a valid query
+token on a server started with `--allow-query-token`, the page includes that
+token in the generated snippets. The response sets `Cache-Control: no-store`,
+`Referrer-Policy: no-referrer`, and a restrictive CSP.
+
+Query credentials are opt-in. Authentication prefers the Authorization header;
+a present but invalid header does not fall back to the query string. Duplicate
+`token` parameters fail closed. The server warns at startup when query tokens
+are enabled because URLs commonly reach proxy and history logs.
+
 ## Run lifecycle
 
 - A run slot (`--max-concurrent-runs`) is taken before the mirror is written,
